@@ -1,0 +1,68 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Пороги JK</title>
+<style>:root{color-scheme:light dark}body{font:17px -apple-system,sans-serif;margin:0 auto;max-width:460px;padding:16px}
+button,input{font:inherit;padding:12px;border-radius:10px;border:1px solid #888;box-sizing:border-box}
+button,input{width:100%;margin:4px 0}.on{background:#1d9e75;color:#fff}.row{display:flex;gap:8px;margin:8px 0}.box{flex:1;text-align:center;padding:12px 4px;border-radius:10px;border:2px solid #888;white-space:pre-line}.out{background:#1d9e75;color:#fff}.move{background:#ef9f27;color:#000}.bad{background:#e24b4a;color:#fff}pre{font-size:15px;white-space:pre-wrap}</style></head><body>
+<h2>Пороги JK</h2>
+<input id="pin" type="password" inputmode="numeric" maxlength="6" placeholder="Пароль (6 цифр)">
+<button id="con">Подключиться</button><pre id="st">Не подключено</pre>
+<div class="row"><div class="box" id="s0">Левый
+—</div><div class="box" id="s1">Правый
+—</div></div>
+<div class="row"><div class="box" id="m0">Бездорожье</div><div class="box" id="m1">Мойка</div><div class="box" id="m2">АКБ разряжен</div></div>
+<button id="off">Бездорожье</button><button id="wash">Мойка</button><button id="open">Выдвинуть пороги</button><button id="close">Убрать пороги</button>
+<h3>Настройки</h3><div id="set"></div>
+<button id="load">Прочитать</button><button id="save">Сохранить</button>
+<script>
+const $=id=>document.getElementById(id);
+const names=['Порог тока левый','Порог тока правый','Макс. время хода, мс','Мин. время уборки, мс','Пауза перед уборкой, мс','Свет после уборки, мс','Мин. напряжение ×10 (115 = 11,5 В)'];
+$('set').innerHTML=names.map((n,i)=>`<label>${n}<input type="number" id="p${i}"></label>`).join('');
+try{$('pin').value=localStorage.pin||''}catch(e){}
+let ch,buf='',q=Promise.resolve(),flags={off:false,wash:false};
+function send(c){
+  if(!ch){$('st').textContent='Сначала подключитесь';return}
+  const data=new TextEncoder().encode($('pin').value+':'+c+'\n');
+  q=q.then(()=>ch.writeValue(data)).then(()=>new Promise(r=>setTimeout(r,150))).catch(e=>$('st').textContent='Ошибка: '+e.message);
+}
+const ST=[['УБРАН',''],['выезжает…','move'],['ВЫДВИНУТ','out'],['убирается…','move'],['ВЫДВИНУТ\nбыло препятствие','bad'],['нет данных','']];
+function show(k,code,door){
+  const v=ST[code]||['—',''];
+  $('s'+k).textContent=(k?'Правый':'Левый')+'\n'+v[0]+(door?'\nдверь открыта':'');
+  $('s'+k).className='box '+v[1];
+}
+function lamp(k,on,cls){$('m'+k).className='box '+(on?cls:'')}
+function reset(){show(0);show(1);[0,1,2].forEach(k=>lamp(k,false));['off','wash'].forEach(i=>$(i).className='')}
+function line(s){
+  const a=s.split(',');
+  if(a[0]==='E')$('st').textContent='Неверный пароль';
+  if(a[0]==='P')a.slice(1).forEach((v,i)=>$('p'+i).value=v);
+  if(a[0]==='T'&&a.length===15){
+    flags.off=a[8]==='1';flags.wash=a[9]==='1';
+    $('off').className=flags.off?'on':'';$('wash').className=flags.wash?'on':'';
+    lamp(0,flags.off,'out');lamp(1,flags.wash,'move');lamp(2,a[10]==='1','bad');
+    show(0,+a[11],a[12]==='1');show(1,+a[13],a[14]==='1');
+    $('st').textContent=`АКБ: ${a[7]} В${a[10]==='1'?' (разряжен!)':''}\nЛевый: ток ${a[1]}, пик ${a[2]}, ход ${a[3]} мс\nПравый: ток ${a[4]}, пик ${a[5]}, ход ${a[6]} мс`;
+  }
+}
+$('con').onclick=async()=>{
+  try{
+    try{localStorage.pin=$('pin').value}catch(e){}
+    const d=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[0xFFE0]});
+    d.addEventListener('gattserverdisconnected',()=>{ch=null;reset();$('st').textContent='Связь потеряна'});
+    const g=await d.gatt.connect();
+    const c=await(await g.getPrimaryService(0xFFE0)).getCharacteristic(0xFFE1);
+    await c.startNotifications();
+    c.addEventListener('characteristicvaluechanged',e=>{
+      buf+=new TextDecoder().decode(e.target.value);
+      const l=buf.split('\n');buf=l.pop();l.forEach(line);
+    });
+    ch=c;send('G');
+  }catch(e){$('st').textContent='Не удалось: '+e.message}
+};
+$('off').onclick=()=>send('O'+(flags.off?0:1));
+$('wash').onclick=()=>send('W'+(flags.wash?0:1));
+$('open').onclick=()=>send('W1');
+$('close').onclick=()=>send('W0');
+$('load').onclick=()=>send('G');
+$('save').onclick=()=>{names.forEach((n,i)=>{const v=$('p'+i).value;if(v!=='')send(`S${i}=${v}`)});send('G')};
+</script></body></html>
